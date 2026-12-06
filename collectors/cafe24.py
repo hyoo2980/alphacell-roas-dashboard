@@ -105,6 +105,7 @@ def fetch_orders(date: str):
 
 TARGET_PRODUCT_KEYWORD = "올나잇"
 HYULDANG_PRODUCT_KEYWORD = "혈당"
+VISION_PRODUCT_KEYWORD = "비전"
 
 
 def _is_target_item(item: dict) -> bool:
@@ -122,6 +123,17 @@ def _is_hyuldang_item(item: dict) -> bool:
     order raises exactly one alert instead of double-counting in both channels."""
     name = item.get("product_name", "")
     return HYULDANG_PRODUCT_KEYWORD in name and TARGET_PRODUCT_KEYWORD not in name
+
+
+def _is_vision_item(item: dict) -> bool:
+    """'알파셀 비전 세이프' line items. 세트 상품은 올나잇 > 혈당 > 비전 순으로
+    한 군에만 귀속시켜 한 주문이 여러 채널에 중복 알림되지 않게 한다."""
+    name = item.get("product_name", "")
+    return (
+        VISION_PRODUCT_KEYWORD in name
+        and TARGET_PRODUCT_KEYWORD not in name
+        and HYULDANG_PRODUCT_KEYWORD not in name
+    )
 
 
 def _payment_total(amount_info: dict) -> float:

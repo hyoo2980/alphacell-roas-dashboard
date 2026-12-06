@@ -186,7 +186,7 @@ def _post_embed(webhook: str, webhook_env: str, title: str, color: int,
 # seen_prefix는 상태(ORDER_STATE)의 키 접두사 — 기존 상태와 호환되어야 하므로
 # 올나잇의 "cafe24"는 절대 바꾸지 말 것.
 def _cafe24_groups() -> list[dict]:
-    from collectors.cafe24 import _is_hyuldang_item, _is_target_item
+    from collectors.cafe24 import _is_hyuldang_item, _is_target_item, _is_vision_item
 
     return [
         {
@@ -204,6 +204,14 @@ def _cafe24_groups() -> list[dict]:
             "color": 0xFB8C00,
             "webhook_env": "DISCORD_WEBHOOK_URL_ORDERS_HYULDANG",
             "matches": _is_hyuldang_item,
+        },
+        {
+            "key": "vision",
+            "seen_prefix": "cafe24vs",
+            "title": "👁️ 새 주문 — 알파셀 비전 세이프",
+            "color": 0x8E24AA,
+            "webhook_env": "DISCORD_WEBHOOK_URL_ORDERS_VISION",
+            "matches": _is_vision_item,
         },
     ]
 
