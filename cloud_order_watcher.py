@@ -291,6 +291,50 @@ def check_naver(today: str, seen: dict, cumulative: float, is_bootstrap: bool) -
 
 
 # ──────────────────────────────────────────────────────────────────
+# 장애 경고 — 주문 조회가 계속 실패하면 Discord로 알린다
+# 실패해도 run은 "성공"으로 끝나므로, 이게 없으면 알림이 끊긴 걸 아무도 모른다.
+# ──────────────────────────────────────────────────────────────────
+_FAIL_THRESHOLD = 3        # 연속 3회(약 6분) 실패해야 경고 — 일시 오류는 무시
+_REPEAT_SECONDS = 3600     # 복구될 때까지 1시간마다 다시 알림
+
+
+def report_health(state: dict, error: Exception | None):
+    """state의 fail_streak / alerted_at을 갱신하고 필요하면 경고·복구 메시지를 보낸다."""
+    webhook = os.environ.get("DISCORD_WEBHOOK_URL_ORDERS", "")
+    streak = int(state.get("fail_streak", 0))
+    alerted_at = float(state.get("alerted_at", 0))
+
+    if error is None:
+        state.pop("fail_streak", None)
+        if not alerted_at:
+            return
+        content = "✅ 알파셀 주문 알림 복구 — 밀린 오늘 주문은 이어서 발송됩니다."
+    else:
+        streak += 1
+        state["fail_streak"] = streak
+        if streak < _FAIL_THRESHOLD or time.time() - alerted_at < _REPEAT_SECONDS:
+            return
+        cause = ("카페24 토큰 갱신 실패 — 재인증이 필요합니다."
+                 if "oauth/token" in str(error)
+                 else f"카페24 주문 조회 실패 ({type(error).__name__})")
+        content = (f"🚨 알파셀 주문 알림이 멈췄습니다 (연속 {streak}회 실패)\n{cause}\n"
+                   "자정을 넘기면 밀린 주문 알림이 누락될 수 있습니다.")
+
+    if not webhook:
+        print("[WARN] DISCORD_WEBHOOK_URL_ORDERS 미설정 — 장애 경고 건너뜀")
+        return
+    try:
+        http.post(webhook, json={"content": content}, timeout=30).raise_for_status()
+    except Exception as e:
+        print(f"[WARN] 장애 경고 전송 실패 ({type(e).__name__}) — 다음 실행에서 재시도")
+        return
+    if error is None:
+        state.pop("alerted_at", None)
+    else:
+        state["alerted_at"] = time.time()
+
+
+# ──────────────────────────────────────────────────────────────────
 # Main
 # ──────────────────────────────────────────────────────────────────
 _KST = timezone(timedelta(hours=9))
@@ -306,6 +350,8 @@ def main():
     # 상품군을 새로 추가해도 그 군만 부트스트랩되고 나머지는 정상 동작.
     yesterday = (datetime.now(_KST).date() - timedelta(days=1)).isoformat()
     prev_date = state.get("date")
+    # 롤오버/부트스트랩에서 state를 새로 만들어도 장애 기록은 이어간다
+    health = {k: state[k] for k in ("fail_streak", "alerted_at") if k in state}
 
     if prev_date == yesterday and "seen" in state:
         # 정상적인 날짜 롤오버. 어제까지 상태가 멀쩡했으므로 새 날에는 밀린 주문이
@@ -350,11 +396,13 @@ def main():
           f"누적={ {k: f'{v:,.0f}원' for k, v in cumulatives.items()} }, 부트스트랩완료={bootstrapped}")
 
     # Cafe24
+    error = None
     try:
         new_counts = check_cafe24(today, seen, cumulatives, bootstrapped)
         for gkey, n in new_counts.items():
             print(f"[INFO] Cafe24/{gkey}: 신규 알림 {n}건")
-    except Exception:
+    except Exception as e:
+        error = e
         print(f"[ERROR] Cafe24 체크 실패:\n{traceback.format_exc()}")
 
     # 네이버는 IP 화이트리스트 제한으로 로컬 PC에서 별도 실행
@@ -363,6 +411,10 @@ def main():
     state["cumulatives"] = cumulatives
     state["bootstrapped"] = bootstrapped
     state.pop("cumulative", None)  # 구 형식 잔재 정리
+    state.pop("fail_streak", None)
+    state.pop("alerted_at", None)
+    state.update(health)
+    report_health(state, error)
     save_state(state)
     print(f"[INFO] 완료 — seen 총 {len(seen)}건, "
           f"누적={ {k: f'{v:,.0f}원' for k, v in cumulatives.items()} }")
