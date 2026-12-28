@@ -136,6 +136,22 @@ def _is_vision_item(item: dict) -> bool:
     )
 
 
+def alert_amount(o: dict) -> float:
+    """주문 알림에 표시할 실제 결제금액. 네이버페이 포인트/머니로 결제한 몫은
+    payment_amount에 빠지고 naver_point에 따로 담겨 오므로 더해야 한다."""
+    amount = float(o.get("actual_order_amount", {}).get("payment_amount") or 0)
+    if o.get("canceled") != "T":
+        amount += float(o.get("naver_point") or 0)
+    return amount
+
+
+def pending_amount(o: dict) -> float:
+    """입금 전(무통장 등) 주문의 입금 예정 금액. 결제가 끝난 주문은 0."""
+    if o.get("paid") != "F" or o.get("canceled") == "T":
+        return 0.0
+    return float(o.get("actual_order_amount", {}).get("total_amount_due") or 0)
+
+
 def _payment_total(amount_info: dict) -> float:
     order_price = float(amount_info.get("order_price_amount", 0))
     shipping_fee = float(amount_info.get("shipping_fee", 0))

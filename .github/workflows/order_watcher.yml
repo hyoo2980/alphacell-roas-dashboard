@@ -70,8 +70,10 @@ jobs:
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           # Discord (상품군별 채널)
           DISCORD_WEBHOOK_URL_ORDERS: ${{ secrets.DISCORD_WEBHOOK_URL_ORDERS }}
+          DISCORD_WEBHOOK_URL_ORDERS_EXTRA: ${{ secrets.DISCORD_WEBHOOK_URL_ORDERS_EXTRA }}
           DISCORD_WEBHOOK_URL_ORDERS_HYULDANG: ${{ secrets.DISCORD_WEBHOOK_URL_ORDERS_HYULDANG }}
           DISCORD_WEBHOOK_URL_ORDERS_VISION: ${{ secrets.DISCORD_WEBHOOK_URL_ORDERS_VISION }}
+          DISCORD_WEBHOOK_URL_ORDERS_VISION_EXTRA: ${{ secrets.DISCORD_WEBHOOK_URL_ORDERS_VISION_EXTRA }}
           # GitHub API (토큰 갱신용)
           GH_PAT: ${{ secrets.GH_PAT }}
           GITHUB_REPOSITORY: ${{ github.repository }}

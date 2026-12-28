@@ -150,8 +150,26 @@ def send_alert(platform: str, order_id: str, amount: float, cumulative: float, d
     )
 
 
+def _mirror_embed(webhook_env: str, embed: dict):
+    """추가 채널(<webhook_env>_EXTRA)에도 같은 알림을 보낸다. 실패해도 기존 채널
+    알림 기록에는 영향이 없도록 예외를 삼킨다(재발송하면 기존 채널이 중복됨)."""
+    url = os.environ.get(f"{webhook_env}_EXTRA", "")
+    if not url:
+        return
+    try:
+        for attempt in range(4):
+            resp = http.post(url, json={"embeds": [embed]}, timeout=30)
+            if resp.status_code != 429:
+                break
+            time.sleep(2.0 * 2 ** attempt)
+        resp.raise_for_status()
+    except Exception as e:
+        # 예외 메시지에는 웹훅 URL이 들어가므로 종류만 남긴다
+        print(f"[WARN] {webhook_env}_EXTRA 전송 실패 ({type(e).__name__})")
+
+
 def _post_embed(webhook: str, webhook_env: str, title: str, color: int,
-                order_id: str, amount: float, cumulative: float, detail: str = ""):
+                order_id: str, amount: float, cumulative: float, detail: str = "", pending: float = 0):
     if not webhook:
         print(f"[WARN] {webhook_env} 미설정 — 알림 건너뜀")
         return
@@ -160,7 +178,7 @@ def _post_embed(webhook: str, webhook_env: str, title: str, color: int,
         "color": color,
         "fields": [
             {"name": "주문번호", "value": str(order_id), "inline": True},
-            {"name": "금액", "value": f"{amount:,.0f}원", "inline": True},
+            {"name": "금액", "value": f"{amount:,.0f}원" if not pending else f"{pending:,.0f}원 (입금 대기)", "inline": True},
             {"name": "오늘 누적 결제금액", "value": f"{cumulative:,.0f}원", "inline": True},
         ],
     }
@@ -175,6 +193,7 @@ def _post_embed(webhook: str, webhook_env: str, title: str, color: int,
             delay *= 2
             continue
         resp.raise_for_status()
+        _mirror_embed(webhook_env, embed)
         return
     resp.raise_for_status()
 
@@ -220,35 +239,39 @@ def check_cafe24(today: str, seen: dict, cumulatives: dict, bootstrapped: list) 
     """상품군별로 주문을 분류해 각자의 Discord 채널로 알린다.
     주문 목록은 한 번만 조회하고 그룹별로 필터링한다.
     seen / cumulatives / bootstrapped는 제자리에서 갱신된다."""
-    from collectors.cafe24 import fetch_orders
+    from collectors.cafe24 import alert_amount, fetch_orders, pending_amount
 
-    orders = fetch_orders(today)
+    orders = sorted(fetch_orders(today), key=lambda o: o["order_id"])
     new_counts = {}
 
     for group in _cafe24_groups():
         gkey = group["key"]
         is_bootstrap = gkey not in bootstrapped
         webhook = os.environ.get(group["webhook_env"], "")
-        cumulative = float(cumulatives.get(gkey, 0.0))
         new_count = 0
-
+        matched = []
         for o in orders:
             items = o.get("items", [])
             target_items = [i for i in items if group["matches"](i)]
             if not target_items or len(target_items) != len(items):
                 continue  # 비대상 상품 또는 혼합 주문 제외
+            matched.append((f"{group['seen_prefix']}:{o['order_id']}", o, target_items))
 
-            oid = o["order_id"]
-            key = f"{group['seen_prefix']}:{oid}"
+        # 누적은 저장값에 더하지 않고 매번 조회 결과로 다시 계산한다 --
+        # 나중에 입금·취소된 주문도 반영된다.
+        cumulative = sum(alert_amount(o) for key, o, _ in matched if key in seen)
+
+        for key, o, target_items in matched:
             if key in seen:
                 continue
 
-            amount = float(o.get("actual_order_amount", {}).get("payment_amount", 0))
+            amount = alert_amount(o)
             cumulative += amount
             if not is_bootstrap:
                 names = ", ".join(i.get("product_name", "") for i in target_items)
                 _post_embed(webhook, group["webhook_env"], group["title"], group["color"],
-                            oid, amount, cumulative, detail=names)
+                            o["order_id"], amount, cumulative, detail=names,
+                            pending=pending_amount(o))
                 new_count += 1
             # 부트스트랩이면 기존 주문 → 알림 없이 기록만
             seen[key] = amount
