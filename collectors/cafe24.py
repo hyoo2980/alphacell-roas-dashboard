@@ -1,4 +1,6 @@
 import base64
+import time
+from datetime import date, timedelta
 
 import requests
 
@@ -88,7 +90,7 @@ def fetch_orders(date: str):
                 "start_date": date,
                 "end_date": date,
                 "date_type": "order_date",
-                "embed": "items",
+                "embed": "items,buyer",
                 "limit": limit,
                 "offset": offset,
             },
@@ -150,6 +152,41 @@ def pending_amount(o: dict) -> float:
     if o.get("paid") != "F" or o.get("canceled") == "T":
         return 0.0
     return float(o.get("actual_order_amount", {}).get("total_amount_due") or 0)
+
+
+_HISTORY_WINDOWS = 4    # 89일씩 4번 = 최근 약 1년 (API가 한 번에 3개월까지만 허용)
+
+
+def repeat_order_number(o: dict) -> int:
+    """이 주문이 같은 휴대폰 번호의 몇 번째 주문인지 (최근 1년). 2 이상이면 재구매.
+    취소·미입금 주문은 세지 않는다. 확인할 수 없으면 0 -- 알림은 그대로 나가야 한다."""
+    phone = (o.get("buyer") or {}).get("cellphone")
+    if not phone:
+        return 0
+    previous = 0
+    end = date.fromisoformat(o["order_id"][:4] + "-" + o["order_id"][4:6] + "-" + o["order_id"][6:8])
+    try:
+        for _ in range(_HISTORY_WINDOWS):
+            start = end - timedelta(days=89)
+            params = {"start_date": start.isoformat(), "end_date": end.isoformat(),
+                      "date_type": "order_date", "buyer_cellphone": phone, "limit": 100}
+            try:
+                data = _get("/admin/orders", params)
+            except requests.HTTPError as e:
+                if e.response.status_code != 429:
+                    raise
+                time.sleep(2)  # 호출 한도 -- 한 번만 재시도
+                data = _get("/admin/orders", params)
+            previous += sum(
+                1 for p in data.get("orders", [])
+                if p["order_id"] < o["order_id"] and p.get("canceled") != "T" and p.get("paid") != "F"
+            )
+            end = start - timedelta(days=1)
+    except Exception as e:
+        # 예외 메시지에는 전화번호가 담긴 URL이 있으므로 종류만 남긴다
+        print(f"[WARN] 재구매 조회 실패 ({type(e).__name__}) -- 표시 없이 알림")
+        return 0
+    return previous + 1
 
 
 def _payment_total(amount_info: dict) -> float:

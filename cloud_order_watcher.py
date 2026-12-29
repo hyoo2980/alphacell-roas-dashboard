@@ -169,7 +169,7 @@ def _mirror_embed(webhook_env: str, embed: dict):
 
 
 def _post_embed(webhook: str, webhook_env: str, title: str, color: int,
-                order_id: str, amount: float, cumulative: float, detail: str = "", pending: float = 0):
+                order_id: str, amount: float, cumulative: float, detail: str = "", pending: float = 0, repeat: int = 0):
     if not webhook:
         print(f"[WARN] {webhook_env} 미설정 — 알림 건너뜀")
         return
@@ -182,6 +182,8 @@ def _post_embed(webhook: str, webhook_env: str, title: str, color: int,
             {"name": "오늘 누적 결제금액", "value": f"{cumulative:,.0f}원", "inline": True},
         ],
     }
+    if repeat >= 2:
+        embed["fields"].append({"name": "🔁 재구매", "value": f"{repeat}번째 주문", "inline": False})
     if detail:
         embed["fields"].append({"name": "상세", "value": detail, "inline": False})
     # Discord 웹훅 429 재시도
@@ -239,7 +241,7 @@ def check_cafe24(today: str, seen: dict, cumulatives: dict, bootstrapped: list) 
     """상품군별로 주문을 분류해 각자의 Discord 채널로 알린다.
     주문 목록은 한 번만 조회하고 그룹별로 필터링한다.
     seen / cumulatives / bootstrapped는 제자리에서 갱신된다."""
-    from collectors.cafe24 import alert_amount, fetch_orders, pending_amount
+    from collectors.cafe24 import alert_amount, fetch_orders, pending_amount, repeat_order_number
 
     orders = sorted(fetch_orders(today), key=lambda o: o["order_id"])
     new_counts = {}
@@ -271,7 +273,7 @@ def check_cafe24(today: str, seen: dict, cumulatives: dict, bootstrapped: list) 
                 names = ", ".join(i.get("product_name", "") for i in target_items)
                 _post_embed(webhook, group["webhook_env"], group["title"], group["color"],
                             o["order_id"], amount, cumulative, detail=names,
-                            pending=pending_amount(o))
+                            pending=pending_amount(o), repeat=repeat_order_number(o))
                 new_count += 1
             # 부트스트랩이면 기존 주문 → 알림 없이 기록만
             seen[key] = amount
